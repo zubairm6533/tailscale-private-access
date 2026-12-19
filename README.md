@@ -132,7 +132,9 @@ DB_HOST=<db_endpoint> ./scripts/validate.sh        # Tailscale OFF: route and TC
 tailscale up
 ```
 
-Then the Salesforce checks (Restricted IP with Tailscale off, Success with it on, Access Denied when you turn it off mid-session). Full procedure and expected output: [docs/validation.md](docs/validation.md). Captured evidence: [evidence/](evidence/) Files: [DNS, route and TCP check with Tailscale on](evidence/01-tailscale-on.txt), [database query result](evidence/02-query-tailscale-on.txt), [the same checks with Tailscale off](evidence/03-tailscale-off.txt), [Salesforce route on](evidence/04-salesforce-route-on.txt) and [off](evidence/05-salesforce-route-off.txt), [Salesforce Login History, redacted](evidence/06-salesforce-login-history.png), [Tailscale machines page](evidence/07-machines.png) and [approved routes](evidence/08-routes.png)..
+Tested in this deployment: `validate.ps1` from a Windows 10 machine outside AWS, plus the manual checks saved in `evidence/`. `validate.sh` was not run against this deployment.
+
+Then the Salesforce checks (Restricted IP with Tailscale off, Success with it on, Access Denied when you turn it off mid-session, which I tested on the earlier build of the same design). Full procedure and expected output: [docs/validation.md](docs/validation.md). Captured evidence: [evidence/](evidence/) Files: [DNS, route and TCP check with Tailscale on](evidence/01-tailscale-on.txt), [database query result](evidence/02-query-tailscale-on.txt), [the same checks with Tailscale off](evidence/03-tailscale-off.txt), [Salesforce route on](evidence/04-salesforce-route-on.txt) and [off](evidence/05-salesforce-route-off.txt), [Salesforce Login History, redacted](evidence/06-salesforce-login-history.png), [Tailscale machines page](evidence/07-machines.png) and [approved routes](evidence/08-routes.png)..
 
 ## Cost and cleanup
 
@@ -155,7 +157,7 @@ Then revoke the Tailscale API token and remove the Login IP Range and test user 
 
 - Splitting the problem into "one node, two jobs" kept the story simple to explain.
 - Testing every claim with an on/off contrast (Restricted IP vs Success; timeout vs query result) made the proof obvious to non-technical viewers.
-- Salesforce session settings plus the Login IP Range gave an honest "access ends immediately" demonstration.
+- Salesforce session settings plus the Login IP Range gave an honest "access ends immediately" demonstration (tested on the earlier build of this design).
 - Generated database credentials meant there was never a password to hide.
 - Building and testing everything by hand first meant I knew what "working" looked like before I ran any Terraform.
 - Reading the `terraform plan` output carefully before the first apply caught a boot-order problem: the connector had no public IP until the Elastic IP attached, so its boot script could have failed.
@@ -207,6 +209,7 @@ I used **Claude (Anthropic)** throughout this project.
 - It suggested `nslookup` as a test; on Windows that ignores the split DNS rules and was misleading. I switched to `Resolve-DnsName`.
 - It pointed me into the Aurora wizard (about USD 175 a month minimum) when I wanted plain RDS PostgreSQL.
 - It said the free tier would probably apply; I had to check my own account because that is not guaranteed.
+- The first version of `validate.ps1` printed its results out of order, never showed the TCP result, and listed machine owners. I found this only by running it, and it was rewritten.
 - The AI could not run Terraform, so the Terraform code was written without being executed. I ran it myself and found two problems:
   - The connector was launched without a public IP, so its boot script could have run before the Elastic IP attached. I added a temporary public IP at launch (`associate_public_ip_address = true`).
   - The Tailscale join key's description contained brackets, which the Tailscale API rejected with a 400 error on the first apply. I removed them.
