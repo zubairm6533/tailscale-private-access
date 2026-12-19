@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (git-ignored) and adjust. No secrets belong here.
+aws_region   = "us-east-2"
+project_name = "ts-private-access"
+
+# "-" means: the tailnet that owns the credential in TAILSCALE_API_KEY.
+tailnet = "-"
+
+vpc_cidr = "10.20.0.0/16"
+
+# Set to false if you do not want Terraform to replace your tailnet policy file.
+manage_tailnet_policy = true

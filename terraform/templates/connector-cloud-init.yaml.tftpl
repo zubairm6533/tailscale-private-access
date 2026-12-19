@@ -1,0 +1,47 @@
+#cloud-config
+# Hardens the connector and joins it to the tailnet on first boot.
+hostname: ${hostname}
+package_update: true
+package_upgrade: true
+packages:
+  - unattended-upgrades
+  - ufw
+  - curl
+  - jq
+  - postgresql-client
+
+write_files:
+  # IP forwarding: required so the node can pass traffic on (subnet router and
+  # app connector both need it).
+  - path: /etc/sysctl.d/99-tailscale.conf
+    permissions: "0644"
+    content: |
+      net.ipv4.ip_forward = 1
+      net.ipv6.conf.all.forwarding = 1
+  # Defence in depth for OpenSSH. Port 22 is closed in the security group anyway
+  # and access is through Tailscale SSH.
+  - path: /etc/ssh/sshd_config.d/99-hardening.conf
+    permissions: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      X11Forwarding no
+      MaxAuthTries 3
+  # The single-use join key. Written root-only, used once, then shredded.
+  - path: /root/.ts-authkey
+    permissions: "0600"
+    content: "${auth_key}"
+
+runcmd:
+  - sysctl --system
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  - systemctl enable --now tailscaled
+  - tailscale up --auth-key=file:/root/.ts-authkey --hostname=${hostname} --advertise-tags=${tag} --advertise-connector --advertise-routes=${routes} --ssh
+  - shred -u /root/.ts-authkey
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow in on tailscale0
+  - ufw allow 41641/udp
+  - ufw --force enable
+  - systemctl restart ssh

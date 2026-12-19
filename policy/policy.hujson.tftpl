@@ -1,0 +1,67 @@
+// Tailnet policy for the private-access demo. Rendered by Terraform.
+// One tagged machine (the connector) does two jobs:
+//   1. App connector: sends Salesforce traffic out through a fixed public IP.
+//   2. Subnet router: lets tailnet members reach the private VPC (the database).
+{
+	"tagOwners": {
+		"${connector_tag}": ["autogroup:admin"],
+	},
+
+	// Routes the connector may advertise without manual approval.
+	// 0.0.0.0/0 and ::/0 are needed so the app connector's learned addresses
+	// are approved automatically. The VPC range is listed explicitly for clarity.
+	"autoApprovers": {
+		"routes": {
+			"0.0.0.0/0":    ["${connector_tag}"],
+			"::/0":         ["${connector_tag}"],
+			"${vpc_cidr}": ["${connector_tag}"],
+		},
+	},
+
+	"nodeAttrs": [
+		{
+			"target": ["*"],
+			"app": {
+				"tailscale.com/app-connectors": [
+					{
+						"name":       "Salesforce",
+						"connectors": ["${connector_tag}"],
+						"domains":    ${jsonencode(salesforce_domains)},
+					},
+				],
+			},
+		},
+	],
+
+	"grants": [
+		// Default allow-all. This is what the working demo was tested with.
+		// See docs/hardening-next-steps.md for the least-privilege version.
+		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
+
+		// Members may send internet-bound (app connector) traffic via the connector.
+		{"src": ["autogroup:member"], "dst": ["autogroup:internet"], "ip": ["*"]},
+
+		// Members may use the connector's DNS for the app connector domains.
+		{"src": ["autogroup:member"], "dst": ["${connector_tag}"], "ip": ["tcp:53", "udp:53"]},
+
+		// Members may reach PostgreSQL in the VPC, and nothing else there.
+		{"src": ["autogroup:member"], "dst": ["${vpc_cidr}"], "ip": ["tcp:5432"]},
+	],
+
+	"ssh": [
+		// Members can SSH to their own devices (check mode asks for re-authentication).
+		{
+			"action": "check",
+			"src":    ["autogroup:member"],
+			"dst":    ["autogroup:self"],
+			"users":  ["autogroup:nonroot", "root"],
+		},
+		// Members can SSH to the connector as a non-root user, so port 22 stays closed.
+		{
+			"action": "check",
+			"src":    ["autogroup:member"],
+			"dst":    ["${connector_tag}"],
+			"users":  ["autogroup:nonroot"],
+		},
+	],
+}
