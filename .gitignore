@@ -1,0 +1,38 @@
+# Terraform: state and local data can contain secrets. NEVER commit these.
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+*.tfplan
+tfplan
+
+# Variable files hold real values. Only the .example file is committed.
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example
+
+# Credentials of any kind
+.env
+.env.*
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+*.auto.tfvars
+secrets/
+
+# Raw evidence before redaction
+evidence/raw/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
