@@ -74,6 +74,14 @@ flowchart LR
 - The same person without Tailscale, or an outsider, gets nothing: Salesforce refuses the login and the database cannot be found.
 - One small server does two jobs. There is no VPN gateway, no bastion host and no open firewall port to look after.
 
+**For engineers**
+
+1. **Green, tunnel.** The client sends traffic into an encrypted WireGuard tunnel to the connector. The connector is a tagged node (`tag:sf-connector`) that works as both an app connector and a subnet router.
+2. **Green, Salesforce.** Salesforce traffic leaves from the connector's Elastic IP, the only address in the Salesforce profile's Login IP Range.
+3. **Green, database.** The connector forwards database traffic to the private subnet and rewrites the source to its own private IP, which is the only source the database security group accepts. The tailnet policy allows tcp/5432 to the VPC and nothing else.
+4. **Red, Tailscale off.** There is no route to a private address and the database has no public IP. Salesforce sees the user's own IP and refuses the login with Restricted IP.
+5. **Also blocked, Tailscale on.** Port 22 on the connector's private address is denied by the policy, even for signed-in users. SSH to the connector works only by its Tailscale name, through Tailscale SSH.
+
 How traffic flows, step by step, and the layers of protection are in [docs/architecture.md](docs/architecture.md). In short:
 
 - **Salesforce:** device DNS for Salesforce names goes to the connector, which learns the IPs and advertises a `/32` route per address. Traffic goes through the tunnel and leaves from the Elastic IP, the only address Salesforce allows.
