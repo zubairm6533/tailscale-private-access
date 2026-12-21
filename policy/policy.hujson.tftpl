@@ -2,66 +2,91 @@
 // One tagged machine (the connector) does two jobs:
 //   1. App connector: sends Salesforce traffic out through a fixed public IP.
 //   2. Subnet router: lets tailnet members reach the private VPC (the database).
+//
+// Access is deny-by-default: the grants below are the only traffic allowed. The
+// "tests" section at the end makes Tailscale refuse to save this policy if it ever
+// allows something it should not.
 {
-	"tagOwners": {
-		"${connector_tag}": ["autogroup:admin"],
-	},
+  "tagOwners": {
+    "${connector_tag}": ["autogroup:admin"],
+  },
 
-	// Routes the connector may advertise without manual approval.
-	// 0.0.0.0/0 and ::/0 are needed so the app connector's learned addresses
-	// are approved automatically. The VPC range is listed explicitly for clarity.
-	"autoApprovers": {
-		"routes": {
-			"0.0.0.0/0":    ["${connector_tag}"],
-			"::/0":         ["${connector_tag}"],
-			"${vpc_cidr}": ["${connector_tag}"],
-		},
-	},
+  // Routes the connector may advertise without manual approval.
+  // 0.0.0.0/0 and ::/0 are needed so the app connector's learned addresses
+  // are approved automatically. The VPC range is listed explicitly for clarity.
+  // Trade-off: the same entries would also approve an exit-node advertisement from
+  // this tag. The connector does not advertise one, and only admins can own the tag.
+  "autoApprovers": {
+    "routes": {
+      "0.0.0.0/0":    ["${connector_tag}"],
+      "::/0":         ["${connector_tag}"],
+      "${vpc_cidr}": ["${connector_tag}"],
+    },
+  },
 
-	"nodeAttrs": [
-		{
-			"target": ["*"],
-			"app": {
-				"tailscale.com/app-connectors": [
-					{
-						"name":       "Salesforce",
-						"connectors": ["${connector_tag}"],
-						"domains":    ${jsonencode(salesforce_domains)},
-					},
-				],
-			},
-		},
-	],
+  "nodeAttrs": [
+    {
+      "target": ["*"],
+      "app": {
+        "tailscale.com/app-connectors": [
+          {
+            "name":       "Salesforce",
+            "connectors": ["${connector_tag}"],
+            "domains":    ${jsonencode(salesforce_domains)},
+          },
+        ],
+      },
+    },
+  ],
 
-	"grants": [
-		// Default allow-all. This is what the working demo was tested with.
-		// See docs/hardening-next-steps.md for the least-privilege version.
-		{"src": ["*"], "dst": ["*"], "ip": ["*"]},
+  "grants": [
+    // Members can reach their own devices.
+    {"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]},
 
-		// Members may send internet-bound (app connector) traffic via the connector.
-		{"src": ["autogroup:member"], "dst": ["autogroup:internet"], "ip": ["*"]},
+    // App connector: members may send internet-bound traffic via the connector.
+    {"src": ["autogroup:member"], "dst": ["autogroup:internet"], "ip": ["*"]},
 
-		// Members may use the connector's DNS for the app connector domains.
-		{"src": ["autogroup:member"], "dst": ["${connector_tag}"], "ip": ["tcp:53", "udp:53"]},
+    // The connector itself: DNS for the app connector domains (53) and Tailscale SSH (22).
+    {"src": ["autogroup:member"], "dst": ["${connector_tag}"], "ip": ["tcp:22", "tcp:53", "udp:53"]},
 
-		// Members may reach PostgreSQL in the VPC, and nothing else there.
-		{"src": ["autogroup:member"], "dst": ["${vpc_cidr}"], "ip": ["tcp:5432"]},
-	],
+    // Subnet router: PostgreSQL in the VPC, and nothing else there.
+    {"src": ["autogroup:member"], "dst": ["${vpc_cidr}"], "ip": ["tcp:5432"]},
+  ],
 
-	"ssh": [
-		// Members can SSH to their own devices (check mode asks for re-authentication).
-		{
-			"action": "check",
-			"src":    ["autogroup:member"],
-			"dst":    ["autogroup:self"],
-			"users":  ["autogroup:nonroot", "root"],
-		},
-		// Members can SSH to the connector as a non-root user, so port 22 stays closed.
-		{
-			"action": "check",
-			"src":    ["autogroup:member"],
-			"dst":    ["${connector_tag}"],
-			"users":  ["autogroup:nonroot"],
-		},
-	],
+  "ssh": [
+    // Members can SSH to their own devices (check mode asks for re-authentication).
+    {
+      "action": "check",
+      "src":    ["autogroup:member"],
+      "dst":    ["autogroup:self"],
+      "users":  ["autogroup:nonroot", "root"],
+    },
+    // Members can SSH to the connector as a non-root user, so port 22 stays closed.
+    {
+      "action": "check",
+      "src":    ["autogroup:member"],
+      "dst":    ["${connector_tag}"],
+      "users":  ["autogroup:nonroot"],
+    },
+  ],
+%{ if demo_user != "" }
+  // Policy tests. Tailscale rejects a save if any of these fail, so the policy cannot
+  // silently become more open than intended. "accept" must be allowed, "deny" must not be.
+  "tests": [
+    {
+      "src":    "${demo_user}",
+      "accept": ["${probe_ip}:5432", "${connector_tag}:22", "${connector_tag}:53"],
+      "deny":   ["${probe_ip}:22", "${probe_ip}:3389", "${probe_ip}:80", "${connector_tag}:5432"],
+    },
+  ],
+
+  "sshTests": [
+    {
+      "src":   "${demo_user}",
+      "dst":   ["${connector_tag}"],
+      "check": ["ubuntu"],
+      "deny":  ["root"],
+    },
+  ],
+%{ endif }
 }

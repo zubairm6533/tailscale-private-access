@@ -9,3 +9,7 @@ vpc_cidr = "10.20.0.0/16"
 
 # Set to false if you do not want Terraform to replace your tailnet policy file.
 manage_tailnet_policy = true
+
+# Your Tailscale login name. Only used as the source in the policy tests.
+# Put your real one in terraform.tfvars (git-ignored), never in this example.
+demo_user = "you@example.com"

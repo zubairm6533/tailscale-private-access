@@ -106,3 +106,15 @@ variable "salesforce_domains" {
     "documentforce.com", "*.documentforce.com",
   ]
 }
+
+variable "demo_user" {
+  description = "Tailscale login name (email) used as the source in the policy tests. Set it in terraform.tfvars (git-ignored) so it never appears in the repository. Leave empty to skip the tests."
+  type        = string
+  default     = ""
+}
+
+variable "reset_policy_on_destroy" {
+  description = "If true, terraform destroy resets the tailnet policy to Tailscale's default instead of leaving this demo policy behind."
+  type        = bool
+  default     = true
+}
