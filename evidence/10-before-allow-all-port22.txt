@@ -1,0 +1,8 @@
+Policy: allow-all grant (before). Port 22 on the connector's PRIVATE address, over Tailscale.
+
+
+ComputerName     : 10.20.0.176
+RemoteAddress    : 10.20.0.176
+RemotePort       : 22
+InterfaceAlias   : Tailscale
+TcpTestSucceeded : True

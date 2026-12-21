@@ -1,0 +1,3 @@
+Connector Elastic IP (terraform output connector_public_ip): 3.142.128.68
+This is the address in the Success rows of evidence/06-salesforce-login-history.png (Tailscale on).
+Without Tailscale the login comes from a different address and is blocked (Restricted IP).

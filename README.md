@@ -66,7 +66,7 @@ How traffic flows, step by step, and the layers of protection are in [docs/archi
 
 | Layer | Control |
 |---|---|
-| Tailnet policy | Connector is tagged `tag:sf-connector`. Members may use the connector for internet-bound app traffic and DNS, and reach `10.20.0.0/16` on tcp/5432. Tailscale SSH to the connector is allowed for members (port 22 stays closed) |
+| Tailnet policy | Deny by default. The connector is tagged `tag:sf-connector`. Members may reach their own devices, use the connector for internet-bound app traffic, reach the connector on tcp 22 (Tailscale SSH) and tcp/udp 53 (DNS), and reach `10.20.0.0/16` on **tcp/5432 only**. Policy `tests` make Tailscale refuse to save the policy if it ever becomes more open. Shown with a before and after test: [before](evidence/10-before-allow-all-port22.txt), [after](evidence/11-after-least-privilege-port22.txt) |
 | Network | The database lives in private subnets with no internet route and no public IP |
 | Firewall | Database security group allows 5432 only from the connector's security group |
 | SaaS | Salesforce profile Login IP Range, enforced on every request |
@@ -74,12 +74,12 @@ How traffic flows, step by step, and the layers of protection are in [docs/archi
 
 ## Prerequisites and assumptions
 
-- An **AWS account** you are allowed to create resources in, with credentials configured locally (for example `aws configure sso`). Region `us-east-2` I deployed to my own personal AWS account, using a dedicated IAM user whose access keys were set up with `aws configure` (stored in my home folder, never in the repo)..
+- An **AWS account** you are allowed to create resources in, with credentials configured locally (for example `aws configure sso`). Region `us-east-2`. I deployed to my own personal AWS account, using a dedicated IAM user whose access keys were set up with `aws configure` (stored in my home folder, never in the repo).
 - A **Tailscale account** (the free plan is enough) and permission to edit the policy file. Use a demo tailnet: by default Terraform **replaces** the tailnet policy (see `manage_tailnet_policy`).
 - **Terraform 1.5 or newer**, the AWS CLI, `jq`, and `psql` on a tailnet device.
 - A **Salesforce Developer Edition** org (free) with an admin who stays on an unrestricted profile.
 - One client device with Tailscale installed and signed in to the same tailnet.
-- Assumes a demo scale: one connector, one single-AZ database, broad policy grants (see [Hardening](docs/hardening-next-steps.md)).
+- Assumes a demo scale: one connector, one single-AZ database, least-privilege policy grants with policy tests (see [Hardening](docs/hardening-next-steps.md) for what is still open).
 
 ## Setup and deployment
 
@@ -101,7 +101,7 @@ Revoke the token when you are finished. (A scoped OAuth client is preferable lon
 
 ```bash
 git clone <this-repo-url> && cd tailscale-private-access
-cp terraform/terraform.tfvars.example terraform/terraform.tfvars   # git-ignored; adjust if you like
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars   # git-ignored; set demo_user to your Tailscale login to turn on the policy tests
 make init
 make plan
 make apply        # about 10 minutes; the database is the slow part
@@ -134,7 +134,7 @@ tailscale up
 
 Tested in this deployment: `validate.ps1` from a Windows 10 machine outside AWS, plus the manual checks saved in `evidence/`. `validate.sh` was not run against this deployment.
 
-Then the Salesforce checks (Restricted IP with Tailscale off, Success with it on, Access Denied when you turn it off mid-session, which I tested on the earlier build of the same design). Full procedure and expected output: [docs/validation.md](docs/validation.md). Captured evidence: [evidence/](evidence/) Files: [DNS, route and TCP check with Tailscale on](evidence/01-tailscale-on.txt), [database query result](evidence/02-query-tailscale-on.txt), [the same checks with Tailscale off](evidence/03-tailscale-off.txt), [Salesforce route on](evidence/04-salesforce-route-on.txt) and [off](evidence/05-salesforce-route-off.txt), [Salesforce Login History, redacted](evidence/06-salesforce-login-history.png), [Tailscale machines page](evidence/07-machines.png) and [approved routes](evidence/08-routes.png)..
+Then the Salesforce checks (Restricted IP with Tailscale off, Success with it on, Access Denied when you turn it off mid-session, which I tested on the earlier build of the same design). Full procedure and expected output: [docs/validation.md](docs/validation.md). Captured evidence: [evidence/](evidence/). Files: [DNS, route and TCP check with Tailscale on](evidence/01-tailscale-on.txt), [database query result](evidence/02-query-tailscale-on.txt), [the same checks with Tailscale off](evidence/03-tailscale-off.txt), [Salesforce route on](evidence/04-salesforce-route-on.txt) and [off](evidence/05-salesforce-route-off.txt), [Salesforce Login History, redacted](evidence/06-salesforce-login-history.png), [Tailscale machines page](evidence/07-machines.png) and [approved routes](evidence/08-routes.png), [the connector's Elastic IP](evidence/09-connector-public-ip.txt), and the before and after policy test ([before](evidence/10-before-allow-all-port22.txt), [after](evidence/11-after-least-privilege-port22.txt)). `YOUR-ORG` in evidence files 04 and 05 is deliberate: I replaced my Salesforce org name before committing.
 
 ## Cost and cleanup
 
@@ -144,7 +144,7 @@ Roughly USD 1 to 2 per day while running (t3.micro, db.t4g.micro, Elastic IP, st
 make destroy
 ```
 
-Then revoke the Tailscale API token and remove the Login IP Range and test user in Salesforce.
+`make destroy` also resets the tailnet policy to Tailscale's default (`reset_policy_on_destroy`). It does not remove the connector's entry from the Machines page, so delete that by hand. Then revoke the Tailscale API token and remove the Login IP Range and test user in Salesforce.
 
 ## Security: no secrets in this repository
 
@@ -169,7 +169,7 @@ Then revoke the Tailscale API token and remove the Login IP Range and test user 
 - On Windows, `nslookup` ignores Tailscale's split DNS rules, which made a working setup look broken. `Resolve-DnsName` and `Find-NetRoute` showed the truth. A domain-joined VM with hard-coded DNS also behaved differently from a clean machine.
 - Salesforce IP restrictions are **per profile**, "trusted IP ranges" do **not** block anyone, and the login error for a blocked IP is the same generic message as a wrong password. Login History says *Restricted IP*.
 - Without "Enforce login IP ranges on every request", an existing session kept working after Tailscale was turned off.
-- A default allow-all grant in the policy hides whether the more specific grants are correct.
+- A default allow-all grant in the policy hides whether the more specific grants are correct. My first version kept it, so the "only tcp/5432" claim was not actually enforced. After reviewing my own submission against a scorecard, I removed it, added policy `tests`, and showed the change with a before and after test on a port the AWS firewall never sees.
 - Overlapping network ranges (every default AWS VPC is `172.31.0.0/16`) matter as soon as a second network is added, so this project uses a dedicated `10.20.0.0/16`.
 - The first real `terraform apply` failed on something that `validate` and `plan` cannot catch: Tailscale rejected the join key's description because it contained brackets. The database and network had already been created, so the second apply only created the missing three resources.
 - The database's hostname resolves to its private address from anywhere, so the only thing that changed between a working and a failed connection was the network route, not DNS.
@@ -177,7 +177,7 @@ Then revoke the Tailscale API token and remove the Login IP Range and test user 
 
 ## What I would do differently with more time
 
-- Replace the allow-all grant with least-privilege grants and test them (proposal in [docs/hardening-next-steps.md](docs/hardening-next-steps.md)).
+- Tighten what is still broad (see [docs/hardening-next-steps.md](docs/hardening-next-steps.md)): the auto-approval of `0.0.0.0/0` for the connector tag, and the shared API token.
 - Run two connectors in different availability zones.
 - Remove the bootstrap key entirely with workload identity federation, or deliver it through Secrets Manager.
 - Use a remote, encrypted Terraform state backend.
@@ -202,6 +202,7 @@ I used **Claude (Anthropic)** throughout this project.
 - Ran `terraform init`, `fmt`, `validate`, `plan` and `apply` myself, read the plan, and fixed the two problems described below.
 - Verified the result from a separate Windows 10 machine on my own network: with Tailscale on, the private database answered; with it off, the connection timed out. Verified Salesforce the same way using Login History.
 - Checked every screenshot and text file for personal details before committing, and ran the secret scanner before every push.
+- Replaced the allow-all grant with least-privilege grants and policy tests, then checked that the database, Salesforce and Tailscale SSH to the connector still worked.
 
 **Where the AI was wrong, incomplete or misleading**
 - It first said the default allow-all grant made the internet-access grant redundant. That was wrong: a separate grant is needed for the app connector's internet traffic.
@@ -209,6 +210,8 @@ I used **Claude (Anthropic)** throughout this project.
 - It suggested `nslookup` as a test; on Windows that ignores the split DNS rules and was misleading. I switched to `Resolve-DnsName`.
 - It pointed me into the Aurora wizard (about USD 175 a month minimum) when I wanted plain RDS PostgreSQL.
 - It said the free tier would probably apply; I had to check my own account because that is not guaranteed.
+- It wrote and documented a policy that kept an allow-all grant, so the README said "only tcp/5432" while the policy did not enforce it. I only noticed when I reviewed the repo against a scorecard. The fix (least-privilege grants plus policy tests) was drafted by the AI and proven by me with a before and after test.
+- Its first least-privilege proposal left out the port 22 grant that Tailscale SSH needs, so it would have broken SSH. The corrected version is in the policy, and I tested SSH to the connector.
 - The first version of `validate.ps1` printed its results out of order, never showed the TCP result, and listed machine owners. I found this only by running it, and it was rewritten.
 - The AI could not run Terraform, so the Terraform code was written without being executed. I ran it myself and found two problems:
   - The connector was launched without a public IP, so its boot script could have run before the Elastic IP attached. I added a temporary public IP at launch (`associate_public_ip_address = true`).
