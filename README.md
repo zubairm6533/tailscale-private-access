@@ -44,18 +44,40 @@ Both reduce to the same idea: **traffic enters a Tailscale tunnel and leaves fro
 
 ```mermaid
 flowchart LR
-  dev["Laptop or server<br/>Tailscale client"]
-  subgraph vpc["AWS VPC 10.20.0.0/16"]
-    conn["Connector (EC2, Elastic IP)<br/>app connector + subnet router"]
-    db[("RDS PostgreSQL<br/>private, no public IP")]
-    conn -->|"tcp 5432"| db
+  subgraph people["Your people (any network)"]
+    dev["Employee laptop<br/>Tailscale ON, signed in"]
+    out["Laptop without Tailscale<br/>or an outsider"]
   end
-  sf["Salesforce<br/>Login IP Range = Elastic IP"]
-  dev ==>|"WireGuard tunnel"| conn
-  conn -->|"leaves as the Elastic IP"| sf
-  dev -. "no Tailscale: Restricted IP" .-> sf
-  dev -. "no Tailscale: no route, no public IP" .-> db
+  subgraph aws["Private AWS network (VPC 10.20.0.0/16)"]
+    direction TB
+    conn["Tailscale connector (EC2)<br/>fixed public IP (Elastic IP)<br/>app connector + subnet router"]
+    db[("PostgreSQL database (RDS)<br/>private, no public address")]
+    conn -->|"3. tcp 5432 only"| db
+  end
+  sf["Salesforce<br/>accepts logins only<br/>from the fixed IP"]
+  dev ==>|"1. encrypted tunnel"| conn
+  conn -->|"2. leaves from the fixed IP"| sf
+  dev -.->|"✗ port 22 and other ports blocked"| conn
+  out -.->|"✗ no route, no public IP"| db
+  out -.->|"✗ Restricted IP"| sf
+  linkStyle 0,1,2 stroke:#1a9c3e,stroke-width:3px,color:#1a7f37
+  linkStyle 3,4,5 stroke:#d93025,stroke-width:2px,stroke-dasharray:6 4,color:#d93025
 ```
+
+**How to read it.** Green lines are connections that work. Red dotted lines marked with an x are connections that are blocked on purpose.
+
+**In plain words**
+
+- An employee signed in to Tailscale can use Salesforce and read the customer database. Nothing else on the network is open to them.
+- The same person without Tailscale, or an outsider, gets nothing: Salesforce refuses the login and the database cannot be found at all.
+- One small server does two jobs, so there is nothing extra to buy, patch or watch. There is no VPN gateway, no bastion host and no open firewall port.
+
+**For engineers**
+
+1. Traffic enters an encrypted WireGuard tunnel to the connector. The connector is a tagged node and works as both an app connector and a subnet router.
+2. Salesforce traffic leaves from the connector's Elastic IP, which is the only address in the Salesforce profile's Login IP Range.
+3. Database traffic is forwarded to the private subnet with the source rewritten to the connector's private IP. The database security group trusts only that. The tailnet policy allows tcp/5432 to the VPC and nothing else.
+4. Port 22 on the connector's private address is blocked by the policy even for signed-in users. SSH to the connector works only through its Tailscale name, by Tailscale SSH.
 
 How traffic flows, step by step, and the layers of protection are in [docs/architecture.md](docs/architecture.md). In short:
 
@@ -169,7 +191,7 @@ make destroy
 - On Windows, `nslookup` ignores Tailscale's split DNS rules, which made a working setup look broken. `Resolve-DnsName` and `Find-NetRoute` showed the truth. A domain-joined VM with hard-coded DNS also behaved differently from a clean machine.
 - Salesforce IP restrictions are **per profile**, "trusted IP ranges" do **not** block anyone, and the login error for a blocked IP is the same generic message as a wrong password. Login History says *Restricted IP*.
 - Without "Enforce login IP ranges on every request", an existing session kept working after Tailscale was turned off.
-- A default allow-all grant in the policy hides whether the more specific grants are correct. My first version kept it, so the "only tcp/5432" claim was not actually enforced. After reviewing my own submission against a scorecard, I removed it, added policy `tests`, and showed the change with a before and after test on a port the AWS firewall never sees.
+- A default allow-all grant in the policy hides whether the more specific grants are correct. My first version kept it, so the "only tcp/5432" claim was not actually enforced. When I audited the policy file against what this README claimed, I removed it, added policy `tests`, and showed the change with a before and after test on a port the AWS firewall never sees.
 - Overlapping network ranges (every default AWS VPC is `172.31.0.0/16`) matter as soon as a second network is added, so this project uses a dedicated `10.20.0.0/16`.
 - The first real `terraform apply` failed on something that `validate` and `plan` cannot catch: Tailscale rejected the join key's description because it contained brackets. The database and network had already been created, so the second apply only created the missing three resources.
 - The database's hostname resolves to its private address from anywhere, so the only thing that changed between a working and a failed connection was the network route, not DNS.
@@ -210,7 +232,7 @@ I used **Claude (Anthropic)** throughout this project.
 - It suggested `nslookup` as a test; on Windows that ignores the split DNS rules and was misleading. I switched to `Resolve-DnsName`.
 - It pointed me into the Aurora wizard (about USD 175 a month minimum) when I wanted plain RDS PostgreSQL.
 - It said the free tier would probably apply; I had to check my own account because that is not guaranteed.
-- It wrote and documented a policy that kept an allow-all grant, so the README said "only tcp/5432" while the policy did not enforce it. I only noticed when I reviewed the repo against a scorecard. The fix (least-privilege grants plus policy tests) was drafted by the AI and proven by me with a before and after test.
+- It wrote and documented a policy that kept an allow-all grant, so the README said "only tcp/5432" while the policy did not enforce it. I only noticed when I re-checked each README claim against the policy file. The fix (least-privilege grants plus policy tests) was drafted by the AI and proven by me with a before and after test.
 - Its first least-privilege proposal left out the port 22 grant that Tailscale SSH needs, so it would have broken SSH. The corrected version is in the policy, and I tested SSH to the connector.
 - The first version of `validate.ps1` printed its results out of order, never showed the TCP result, and listed machine owners. I found this only by running it, and it was rewritten.
 - The AI could not run Terraform, so the Terraform code was written without being executed. I ran it myself and found two problems:
