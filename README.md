@@ -44,40 +44,35 @@ Both reduce to the same idea: **traffic enters a Tailscale tunnel and leaves fro
 
 ```mermaid
 flowchart LR
-  subgraph people["Your people (any network)"]
-    dev["Employee laptop<br/>Tailscale ON, signed in"]
-    out["Laptop without Tailscale<br/>or an outsider"]
+  on["Laptop or server<br/>Tailscale ON"]
+  off["Same laptop<br/>Tailscale OFF"]
+  subgraph vpc["AWS VPC 10.20.0.0/16 (private)"]
+    conn["Connector (EC2, Elastic IP)<br/>app connector + subnet router"]
+    db[("RDS PostgreSQL<br/>no public IP")]
+    conn -->|"tcp 5432 only"| db
   end
-  subgraph aws["Private AWS network (VPC 10.20.0.0/16)"]
-    direction TB
-    conn["Tailscale connector (EC2)<br/>fixed public IP (Elastic IP)<br/>app connector + subnet router"]
-    db[("PostgreSQL database (RDS)<br/>private, no public address")]
-    conn -->|"3. tcp 5432 only"| db
-  end
-  sf["Salesforce<br/>accepts logins only<br/>from the fixed IP"]
-  dev ==>|"1. encrypted tunnel"| conn
-  conn -->|"2. leaves from the fixed IP"| sf
-  dev -.->|"✗ port 22 and other ports blocked"| conn
-  out -.->|"✗ no route, no public IP"| db
-  out -.->|"✗ Restricted IP"| sf
+  sf["Salesforce<br/>Login IP Range = Elastic IP"]
+  on ==>|"encrypted tunnel"| conn
+  conn -->|"leaves as the Elastic IP: login Success"| sf
+  off -.->|"no route to the database"| db
+  off -.->|"login refused: Restricted IP"| sf
   linkStyle 0,1,2 stroke:#1a9c3e,stroke-width:3px,color:#1a7f37
-  linkStyle 3,4,5 stroke:#d93025,stroke-width:2px,stroke-dasharray:6 4,color:#d93025
+  linkStyle 3,4 stroke:#d93025,stroke-width:2px,stroke-dasharray:6 4,color:#d93025
+  classDef good fill:#e8f5e9,stroke:#1a9c3e,color:#14532d
+  classDef bad fill:#fdecea,stroke:#d93025,color:#7f1d1d
+  classDef res fill:#eef2f7,stroke:#64748b,color:#1e293b
+  class on,conn good
+  class off bad
+  class db,sf res
 ```
 
-**How to read it.** Green lines are connections that work. Red dotted lines marked with an x are connections that are blocked on purpose.
+**How to read it.** Green lines are connections that work. Red dotted lines are connections that are refused on purpose.
 
 **In plain words**
 
-- An employee signed in to Tailscale can use Salesforce and read the customer database. Nothing else on the network is open to them.
-- The same person without Tailscale, or an outsider, gets nothing: Salesforce refuses the login and the database cannot be found at all.
-- One small server does two jobs, so there is nothing extra to buy, patch or watch. There is no VPN gateway, no bastion host and no open firewall port.
-
-**For engineers**
-
-1. Traffic enters an encrypted WireGuard tunnel to the connector. The connector is a tagged node and works as both an app connector and a subnet router.
-2. Salesforce traffic leaves from the connector's Elastic IP, which is the only address in the Salesforce profile's Login IP Range.
-3. Database traffic is forwarded to the private subnet with the source rewritten to the connector's private IP. The database security group trusts only that. The tailnet policy allows tcp/5432 to the VPC and nothing else.
-4. Port 22 on the connector's private address is blocked by the policy even for signed-in users. SSH to the connector works only through its Tailscale name, by Tailscale SSH.
+- A signed-in employee can use Salesforce and read the customer database. Nothing else on the network is open to them.
+- The same person without Tailscale, or an outsider, gets nothing: Salesforce refuses the login and the database cannot be found.
+- One small server does two jobs. There is no VPN gateway, no bastion host and no open firewall port to look after.
 
 How traffic flows, step by step, and the layers of protection are in [docs/architecture.md](docs/architecture.md). In short:
 
